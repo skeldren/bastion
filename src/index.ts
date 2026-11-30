@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { nextReconnectDelayMs } from "./backoff.js";
 import { createJobResult } from "./job-result.js";
+import { beforeActionDeadline } from "./action-deadline.js";
 import { isIP } from "node:net";
 import {
   broadcastAsaMessage,
@@ -31,6 +32,7 @@ type Job = {
   targetHost: string;
   port: number;
   passwordCiphertext: string;
+  expiresAt?: string | null;
 };
 
 async function main() {
@@ -103,13 +105,15 @@ async function executeJob(state: DeviceState, job: Job) {
       password: decryptPassword(state.privateKeyPem, job.passwordCiphertext),
       timeoutMs: job.type === "connection_test" ? 3_000 : 10_000,
     };
-    if (job.type === "connection_test") await checkAsaRcon(input);
-    else if (job.type === "player_refresh")
-      players = await queryAsaPlayerCount(input);
-    else if (job.type === "broadcast")
-      await broadcastAsaMessage(input, actionMessage(job.payload));
-    else if (job.type === "save_world") await saveAsaWorld(input);
-    else throw new Error("unsupported_action");
+    await beforeActionDeadline(job.expiresAt, async () => {
+      if (job.type === "connection_test") await checkAsaRcon(input);
+      else if (job.type === "player_refresh")
+        players = await queryAsaPlayerCount(input);
+      else if (job.type === "broadcast")
+        await broadcastAsaMessage(input, actionMessage(job.payload));
+      else if (job.type === "save_world") await saveAsaWorld(input);
+      else throw new Error("unsupported_action");
+    });
     success = true;
   } catch (error) {
     errorCode = safeErrorCode(error);
@@ -125,8 +129,8 @@ function deviceHeaders(state: DeviceState) {
   return {
     authorization: `Bearer ${state.credential}`,
     "x-skeldren-bastion-id": state.id,
-    "x-skeldren-bastion-version":
-      process.env.SKELDREN_BASTION_VERSION ?? "dev",
+    "x-skeldren-bastion-action-expiry": "v1",
+    "x-skeldren-bastion-version": process.env.SKELDREN_BASTION_VERSION ?? "dev",
   };
 }
 

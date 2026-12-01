@@ -300,3 +300,89 @@ test("sends only the typed SaveWorld command", async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test("deadline is checked after authentication immediately before command write", async (context) => {
+  const deadline = Date.parse("2026-12-01T04:00:00Z");
+  let now = deadline - 1000;
+  context.mock.method(Date, "now", () => now);
+  let commands = 0;
+  const server = createServer((socket) => {
+    let buffer = Buffer.alloc(0);
+    socket.on("data", (chunk) => {
+      buffer = Buffer.concat([buffer, chunk]);
+      const parsed = asaRconPacketFixture.parsePackets(buffer);
+      buffer = parsed.rest;
+      for (const packet of parsed.packets) {
+        if (packet.type === 3) {
+          now = deadline;
+          socket.write(asaRconPacketFixture.encodePacket(packet.id, 2, ""));
+        } else if (packet.id === 2) commands++;
+      }
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert(address && typeof address === "object");
+  try {
+    await assert.rejects(
+      broadcastAsaMessage(
+        {
+          address: "127.0.0.1",
+          port: address.port,
+          password: "fixture",
+          expiresAt: deadline,
+        },
+        "Local deadline fixture",
+      ),
+      (error: unknown) =>
+        error instanceof AsaRconError && error.code === "action_expired",
+    );
+    assert.equal(commands, 0);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test("deadline does not change the actual response after the command has been written", async (context) => {
+  const deadline = Date.parse("2026-12-01T04:00:00Z");
+  let now = deadline - 1000;
+  context.mock.method(Date, "now", () => now);
+  let commands = 0;
+  const server = createServer((socket) => {
+    let buffer = Buffer.alloc(0);
+    socket.on("data", (chunk) => {
+      buffer = Buffer.concat([buffer, chunk]);
+      const parsed = asaRconPacketFixture.parsePackets(buffer);
+      buffer = parsed.rest;
+      for (const packet of parsed.packets) {
+        if (packet.type === 3)
+          socket.write(asaRconPacketFixture.encodePacket(packet.id, 2, ""));
+        else if (packet.id === 2) {
+          commands++;
+          now = deadline + 1000;
+          socket.write(
+            asaRconPacketFixture.encodePacket(packet.id, 0, "command accepted"),
+          );
+        } else if (packet.id === 3)
+          socket.write(asaRconPacketFixture.encodePacket(packet.id, 0, ""));
+      }
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert(address && typeof address === "object");
+  try {
+    await broadcastAsaMessage(
+      {
+        address: "127.0.0.1",
+        port: address.port,
+        password: "fixture",
+        expiresAt: deadline,
+      },
+      "Local deadline fixture",
+    );
+    assert.equal(commands, 1);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});

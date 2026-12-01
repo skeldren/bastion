@@ -104,6 +104,7 @@ async function executeJob(state: DeviceState, job: Job) {
       port: validatePort(job.port),
       password: decryptPassword(state.privateKeyPem, job.passwordCiphertext),
       timeoutMs: job.type === "connection_test" ? 3_000 : 10_000,
+      expiresAt: job.expiresAt == null ? undefined : Date.parse(job.expiresAt),
     };
     await beforeActionDeadline(job.expiresAt, async () => {
       if (job.type === "connection_test") await checkAsaRcon(input);

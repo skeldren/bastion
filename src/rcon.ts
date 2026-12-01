@@ -12,6 +12,8 @@ export type AsaRconInput = {
   password: string;
   timeoutMs?: number;
   signal?: AbortSignal;
+  /** UTC deadline in epoch milliseconds; checked again after authentication. */
+  expiresAt?: number;
 };
 
 export type AsaRconErrorCode =
@@ -19,7 +21,8 @@ export type AsaRconErrorCode =
   | "authentication_failed"
   | "invalid_response"
   | "network_error"
-  | "aborted";
+  | "aborted"
+  | "action_expired";
 
 export class AsaRconError extends Error {
   readonly code: AsaRconErrorCode;
@@ -81,8 +84,17 @@ function validateInput(input: AsaRconInput) {
   }
 }
 
+function requireUnexpiredAction(input: AsaRconInput) {
+  if (
+    input.expiresAt !== undefined &&
+    (!Number.isFinite(input.expiresAt) || input.expiresAt <= Date.now())
+  )
+    throw new AsaRconError("action_expired");
+}
+
 async function executeRcon(input: AsaRconInput, command?: string) {
   validateInput(input);
+  requireUnexpiredAction(input);
   if (input.signal?.aborted) throw new AsaRconError("aborted");
   const timeoutMs = input.timeoutMs ?? 3_000;
 
@@ -148,6 +160,10 @@ async function executeRcon(input: AsaRconInput, command?: string) {
               finish(undefined, "");
               return;
             }
+            // Connect, DNS and authentication may consume the entire execution window.
+            // No action bytes may be written after its deadline; later responses keep
+            // their actual outcome once this write has happened.
+            requireUnexpiredAction(input);
             socket.write(encodePacket(COMMAND_REQUEST_ID, 2, command));
             socket.write(encodePacket(SENTINEL_REQUEST_ID, 2, ""));
             continue;

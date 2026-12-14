@@ -1,4 +1,9 @@
-import { requiresRoster, rosterHeaders } from "./roster.js";
+import {
+  observeRoster,
+  requiresRoster,
+  rosterHeaders,
+  type RosterResult,
+} from "./roster.js";
 import { constants, generateKeyPairSync, privateDecrypt } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
@@ -97,11 +102,14 @@ async function nextJob(state: DeviceState) {
 
 async function executeJob(state: DeviceState, job: Job) {
   let players: number | undefined;
+  let observation: RosterResult | undefined;
   let success = false;
   let errorCode = "connection_unavailable";
   try {
-    if (job.type === "player_refresh" && requiresRoster(job.payload))
+    const roster = requiresRoster(job.payload);
+    if (roster && job.type !== "player_refresh")
       throw new Error("unsupported_action");
+    if (roster && !job.expiresAt) throw new Error("action_expired");
     const input = {
       address: validateTarget(job.targetHost),
       port: validatePort(job.port),
@@ -111,6 +119,7 @@ async function executeJob(state: DeviceState, job: Job) {
     };
     await beforeActionDeadline(job.expiresAt, async () => {
       if (job.type === "connection_test") await checkAsaRcon(input);
+      else if (roster) observation = await observeRoster(input);
       else if (job.type === "player_refresh")
         players = await queryAsaPlayerCount(input);
       else if (job.type === "broadcast")
@@ -125,7 +134,9 @@ async function executeJob(state: DeviceState, job: Job) {
   await request(`/api/bastion/jobs/${encodeURIComponent(job.id)}`, {
     method: "POST",
     headers: { ...deviceHeaders(state), "content-type": "application/json" },
-    body: JSON.stringify(createJobResult(success, players, errorCode)),
+    body: JSON.stringify(
+      observation ?? createJobResult(success, players, errorCode),
+    ),
   });
 }
 

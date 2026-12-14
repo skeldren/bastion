@@ -277,7 +277,7 @@ test("sends only the typed SaveWorld command", async () => {
         if (packet.type === 3) {
           socket.write(asaRconPacketFixture.encodePacket(packet.id, 2, ""));
         } else if (packet.id === 2) {
-          command = packet.body;
+          command = packet.body.toString("utf8");
           socket.write(asaRconPacketFixture.encodePacket(packet.id, 0, ""));
         } else if (packet.id === 3) {
           socket.write(asaRconPacketFixture.encodePacket(packet.id, 0, ""));

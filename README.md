@@ -5,8 +5,9 @@ private ARK: Survival Ascended RCON endpoints. It is not a VPN, proxy, shell or
 general console.
 
 The connector accepts only four typed actions: connection checks,
-`ListPlayers`, `Broadcast` and `SaveWorld`. Player names, identifiers and raw
-RCON responses are never returned to Skeldren or persisted by the Bastion.
+`ListPlayers`, `Broadcast` and `SaveWorld`. Only a versioned player observation
+job returns names and identifiers to Skeldren. Bastion never persists these
+rows or returns raw RCON responses.
 
 ## Recommended installation
 
@@ -80,15 +81,14 @@ Apache License 2.0.
 
 ### ASA player list compatibility
 
-Development contract only. The existing 250 ms quiet period can settle a
-legacy count without ID 3. Neither signal proves a complete roster. This
-build omits `x-skeldren-bastion-asa-roster: v1` and rejects a player refresh
-carrying a roster field before decrypting or dispatching. No job result
-contains player rows. Existing action expiry and device authentication apply.
+The authenticated client advertises `x-skeldren-bastion-asa-roster: v1`.
+Only an expiring `player_refresh` with `{"roster":{"version":"v1"}}` sends a
+single ListPlayers command without a sentinel. After 250 ms of quiet on a
+frame boundary, nonempty valid rows are returned as `OBSERVED`. Further frames
+can arrive too late, so these rows cannot establish total occupancy. Empty
+markers, malformed responses, more than 256 KiB of input and a 3 s deadline
+produce a failed job without player data. Legacy refreshes remain count-only.
 
-After ASA completion is proven, deploy the gated GaCoMa reader first.
-Require the authenticated polling device to advertise v1 and action expiry,
-bind one lease to the current target revision and deadline, and accept only
-the matching v1 result on that lease. Derive count from rows, replace current
-state and discard the payload. Then sign and publish a compatible image.
+Deploy the gated GaCoMa reader before upgrading the device. Accept only the
+matching result for the authenticated lease, target revision and deadline.
 Operator device upgrade and actual roster acceptance are separate steps.

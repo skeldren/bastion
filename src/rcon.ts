@@ -34,7 +34,7 @@ export class AsaRconError extends Error {
   }
 }
 
-type Packet = { id: number; type: number; body: string };
+type Packet = { id: number; type: number; body: Buffer };
 
 function encodePacket(id: number, type: number, body: string) {
   const content = Buffer.from(body, "utf8");
@@ -64,7 +64,7 @@ function parsePackets(buffer: Buffer) {
     packets.push({
       id: buffer.readInt32LE(offset + 4),
       type: buffer.readInt32LE(offset + 8),
-      body: buffer.toString("utf8", offset + 12, end - 2),
+      body: buffer.subarray(offset + 12, end - 2),
     });
     offset = end;
   }
@@ -92,7 +92,11 @@ function requireUnexpiredAction(input: AsaRconInput) {
     throw new AsaRconError("action_expired");
 }
 
-async function executeRcon(input: AsaRconInput, command?: string) {
+async function executeRcon(
+  input: AsaRconInput,
+  command?: string,
+  observation = false,
+) {
   validateInput(input);
   requireUnexpiredAction(input);
   if (input.signal?.aborted) throw new AsaRconError("aborted");
@@ -107,7 +111,7 @@ async function executeRcon(input: AsaRconInput, command?: string) {
     let totalBytes = 0;
     let authenticated = false;
     let settled = false;
-    const output: string[] = [];
+    const output: Buffer[] = [];
     let responseIdleTimer: ReturnType<typeof setTimeout> | undefined;
 
     const finish = (error?: unknown, value = "") => {
@@ -123,10 +127,25 @@ async function executeRcon(input: AsaRconInput, command?: string) {
         reject(new AsaRconError("network_error", { cause: error }));
       else resolve(value);
     };
+    const finishResponse = () => {
+      try {
+        const bytes = Buffer.concat(output);
+        finish(
+          undefined,
+          observation
+            ? new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+                bytes,
+              )
+            : bytes.toString("utf8"),
+        );
+      } catch {
+        finish(new AsaRconError("invalid_response"));
+      }
+    };
     const finishAfterResponseIdle = () => {
       if (responseIdleTimer) clearTimeout(responseIdleTimer);
       responseIdleTimer = setTimeout(
-        () => finish(undefined, output.join("")),
+        finishResponse,
         Math.min(COMMAND_RESPONSE_IDLE_MS, timeoutMs),
       );
     };
@@ -142,6 +161,7 @@ async function executeRcon(input: AsaRconInput, command?: string) {
     });
     socket.on("data", (chunk: Buffer) => {
       try {
+        if (observation) clearTimeout(responseIdleTimer);
         totalBytes += chunk.length;
         if (totalBytes > MAX_RESPONSE_BYTES)
           throw new AsaRconError("invalid_response");
@@ -150,10 +170,26 @@ async function executeRcon(input: AsaRconInput, command?: string) {
         buffer = parsed.rest;
         for (const packet of parsed.packets) {
           if (!authenticated) {
-            if (packet.type !== 2) continue;
+            if (packet.type !== 2) {
+              if (
+                observation &&
+                (packet.type !== 0 ||
+                  packet.id !== AUTH_REQUEST_ID ||
+                  packet.body.length)
+              )
+                throw new AsaRconError("invalid_response");
+              continue;
+            }
             if (packet.id === -1)
               throw new AsaRconError("authentication_failed");
             if (packet.id !== AUTH_REQUEST_ID)
+              throw new AsaRconError("invalid_response");
+            if (
+              observation &&
+              (packet.body.length ||
+                packet !== parsed.packets.at(-1) ||
+                buffer.length)
+            )
               throw new AsaRconError("invalid_response");
             authenticated = true;
             if (command === undefined) {
@@ -165,19 +201,29 @@ async function executeRcon(input: AsaRconInput, command?: string) {
             // their actual outcome once this write has happened.
             requireUnexpiredAction(input);
             socket.write(encodePacket(COMMAND_REQUEST_ID, 2, command));
-            socket.write(encodePacket(SENTINEL_REQUEST_ID, 2, ""));
+            if (!observation)
+              socket.write(encodePacket(SENTINEL_REQUEST_ID, 2, ""));
             continue;
           }
+          if (
+            observation &&
+            (packet.type !== 0 ||
+              packet.id !== COMMAND_REQUEST_ID ||
+              packet.body.includes(0))
+          )
+            throw new AsaRconError("invalid_response");
           if (packet.type !== 0) continue;
           if (packet.id === COMMAND_REQUEST_ID) {
             output.push(packet.body);
-            finishAfterResponseIdle();
+            if (!observation) finishAfterResponseIdle();
           }
           if (packet.id === SENTINEL_REQUEST_ID) {
-            finish(undefined, output.join(""));
+            finishResponse();
             return;
           }
         }
+        if (observation && output.length && !buffer.length)
+          finishAfterResponseIdle();
       } catch (error) {
         finish(error);
       }
@@ -206,6 +252,14 @@ export function countAsaListPlayers(response: string) {
 
 export async function queryAsaPlayerCount(input: AsaRconInput) {
   return countAsaListPlayers(await executeRcon(input, "ListPlayers"));
+}
+
+export function queryAsaPlayerObservation(input: AsaRconInput) {
+  return executeRcon(
+    { ...input, timeoutMs: Math.min(input.timeoutMs ?? 3_000, 3_000) },
+    "ListPlayers",
+    true,
+  );
 }
 
 export async function broadcastAsaMessage(

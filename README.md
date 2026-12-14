@@ -77,3 +77,18 @@ credentials or RCON passwords in issues or logs.
 ## License
 
 Apache License 2.0.
+
+### ASA player list compatibility
+
+Development contract only. The existing 250 ms quiet period can settle a
+legacy count without ID 3. Neither signal proves a complete roster. This
+build omits `x-skeldren-bastion-asa-roster: v1` and rejects a player refresh
+carrying a roster field before decrypting or dispatching. No job result
+contains player rows. Existing action expiry and device authentication apply.
+
+After ASA completion is proven, deploy the gated GaCoMa reader first.
+Require the authenticated polling device to advertise v1 and action expiry,
+bind one lease to the current target revision and deadline, and accept only
+the matching v1 result on that lease. Derive count from rows, replace current
+state and discard the payload. Then sign and publish a compatible image.
+Operator device upgrade and actual roster acceptance are separate steps.

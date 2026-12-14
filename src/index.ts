@@ -1,3 +1,4 @@
+import { requiresRoster, rosterHeaders } from "./roster.js";
 import { constants, generateKeyPairSync, privateDecrypt } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
@@ -99,6 +100,8 @@ async function executeJob(state: DeviceState, job: Job) {
   let success = false;
   let errorCode = "connection_unavailable";
   try {
+    if (job.type === "player_refresh" && requiresRoster(job.payload))
+      throw new Error("unsupported_action");
     const input = {
       address: validateTarget(job.targetHost),
       port: validatePort(job.port),
@@ -130,6 +133,7 @@ function deviceHeaders(state: DeviceState) {
   return {
     authorization: `Bearer ${state.credential}`,
     "x-skeldren-bastion-id": state.id,
+    ...rosterHeaders(),
     "x-skeldren-bastion-action-expiry": "v1",
     "x-skeldren-bastion-version": process.env.SKELDREN_BASTION_VERSION ?? "dev",
   };

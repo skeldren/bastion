@@ -9,7 +9,7 @@ RUN pnpm build
 FROM node:24-alpine
 ARG SKELDREN_BASTION_VERSION=dev
 WORKDIR /app
-RUN apk upgrade --no-cache libcrypto3 libssl3 \
+RUN apk upgrade --no-cache \
   && addgroup -S -g 10001 skeldren && adduser -S -D -H -u 10001 -G skeldren skeldren \
   && mkdir -p /var/lib/skeldren-bastion \
   && chown -R skeldren:skeldren /var/lib/skeldren-bastion \
